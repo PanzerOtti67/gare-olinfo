@@ -1,0 +1,839 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Olinfo Arena Live</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 960px; margin: 25px auto; padding: 0 20px; background: #f8fafc; color: #1e293b; }
+    .card { background: white; padding: 22px; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.06); margin-bottom: 20px; }
+    h1, h2, h3 { margin-top: 0; }
+    label.sec-title { display: block; font-weight: 700; margin: 16px 0 6px; }
+    input[type="text"], input[type="number"], select { width: 100%; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; font-size: 14px; }
+    .tags-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+    .tag-chip { padding: 6px 12px; border: 1px solid #cbd5e1; border-radius: 20px; font-size: 13px; cursor: pointer; background: #f1f5f9; user-select: none; transition: 0.15s; }
+    .tag-chip.active { background: #2563eb; color: white; border-color: #2563eb; font-weight: 600; }
+    .tag-chip.banned.active { background: #dc2626; border-color: #dc2626; }
+    .status-bar { margin-top: 16px; padding: 12px; border-radius: 8px; font-size: 14px; font-weight: 500; }
+    .status-ok { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+    .status-warn { background: #fef9c3; color: #854d0e; border: 1px solid #fde047; }
+    .status-err { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+    button { margin-top: 16px; padding: 11px 20px; background: #2563eb; color: white; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 14px; }
+    button:hover { background: #1d4ed8; }
+    button:disabled { background: #94a3b8; cursor: not-allowed; }
+    table { width: 100%; border-collapse: collapse; margin-top: 15px; }
+    th, td { border: 1px solid #e2e8f0; padding: 10px; text-align: center; }
+    th { background: #f1f5f9; }
+    .score-100 { background: #dcfce7; color: #166534; font-weight: bold; }
+    .score-part { background: #fef9c3; color: #854d0e; }
+    .problems-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 15px 0; }
+    .prob-box { border: 1px solid #cbd5e1; padding: 14px; border-radius: 8px; background: #f8fafc; }
+    .badge { display: inline-block; font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #e2e8f0; margin: 2px 2px 0 0; }
+    .hidden { display: none; }
+    .soundbar { display: flex; align-items: center; gap: 8px; margin: 12px 0; padding: 10px 14px; border-radius: 8px; background: #f1f5f9; border: 1px solid #cbd5e1; font-size: 14px; }
+    .soundbar.blocked { background: #fef9c3; border-color: #fde047; color: #854d0e; }
+    .inline-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .inline-row > * { flex: 1; min-width: 140px; }
+  </style>
+</head>
+<body>
+
+  <h1>🏆 Olinfo Arena Live</h1>
+  <div id="ext-banner" class="status-bar status-warn" style="margin-bottom:16px;">
+    ⏳ Connessione con l'estensione Chrome in corso...
+  </div>
+
+  <div id="setup-view" class="card">
+    <h2>Configura Nuova Gara</h2>
+
+    <label class="sec-title">1. Partecipanti (username Olinfo, separati da virgola; usa <code>username=Nome</code> per il nome visualizzato):</label>
+    <input type="text" id="members" placeholder="es. Marco_Gambaro=Marco, Panzer88=Panzer" oninput="scheduleCheck()">
+
+    <label class="sec-title">2. Difficoltà della Gara:</label>
+    <select id="difficulty" onchange="toggleCustomDifficulty(); updatePreview();">
+      <option value="easy">Facile (target difficoltà: 1, 2, 3, 5 ±1)</option>
+      <option value="medium" selected>Intermedia (target difficoltà: 3, 5, 7, 9 ±1)</option>
+      <option value="hard">Difficile (target difficoltà: 5, 6, 9, 10 ±1)</option>
+      <option value="custom">Personalizzata (lista di difficoltà esatte)</option>
+    </select>
+    <div id="custom-difficulty-wrap" class="hidden" style="margin-top:8px;">
+      <input type="text" id="custom-difficulty" placeholder="es. 1,2,5,7,8,2" oninput="updatePreview()">
+      <small style="color:#64748b;">Inserisci numeri da 1 a 10 separati da virgola. Verrà creato un problema per ogni numero, nell'ordine dato.</small>
+    </div>
+
+    <label class="sec-title">3. Durata della Gara:</label>
+    <select id="duration" onchange="toggleCustomDuration()">
+      <option value="60">1 ora (60 min)</option>
+      <option value="90">1 ora e mezza (90 min)</option>
+      <option value="120" selected>2 ore (120 min)</option>
+      <option value="180">3 ore (180 min - stile OII/OIS)</option>
+      <option value="240">4 ore (240 min)</option>
+      <option value="custom">Personalizzata (minuti)</option>
+    </select>
+    <div id="custom-duration-wrap" class="hidden" style="margin-top:8px;">
+      <input type="number" id="custom-duration" min="1" max="600" value="120" placeholder="Minuti">
+    </div>
+
+    <label class="sec-title">4. Argomenti (seleziona 0, 1 o più - 0 = tutti):</label>
+    <div class="tags-grid" id="tags-container"></div>
+
+    <label class="sec-title">5. Argomenti bannati (un problema con almeno uno di questi tag viene escluso):</label>
+    <div class="tags-grid" id="banned-tags-container"></div>
+
+    <div id="feasibility-box" class="status-bar status-warn">
+      Attesa caricamento catalogo...
+    </div>
+
+    <button id="btn-create" onclick="createContest()" disabled>Genera Gara</button>
+
+    <hr style="margin: 26px 0; border: 0; border-top: 1px solid #e2e8f0;">
+    <h3>Oppure entra in una gara già creata</h3>
+    <input type="text" id="join-code" placeholder="Codice Gara (es. GARA-4821)">
+    <button onclick="joinContest()" style="background:#0f172a;">Entra nella Stanza</button>
+  </div>
+
+  <div id="arena-view" class="card hidden">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+      <h2 style="margin:0;">Stanza: <span id="display-room" style="color:#2563eb;"></span></h2>
+      <div>
+        <button onclick="copyRoomLink()" style="margin:0 8px 0 0; background:#16a34a;">🔗 Copia Link Gara</button>
+        <button onclick="location.href=location.pathname" style="margin:0; background:#64748b;">Esci</button>
+      </div>
+    </div>
+
+    <div id="timer-box" class="status-bar status-ok" style="font-size: 18px; font-weight: bold; text-align: center; margin: 14px 0;">
+      ⏱️ Tempo rimanente: --:--:--
+    </div>
+
+    <div id="problems-list" class="problems-grid"></div>
+
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+      <h3 style="margin:0;">Classifica in Tempo Reale</h3>
+      <div id="soundbar" class="soundbar blocked" style="margin:0;">
+        🔊 Clicca per attivare i suoni
+      </div>
+    </div>
+
+    <table>
+      <thead><tr id="table-head"></tr></thead>
+      <tbody id="table-body"></tbody>
+    </table>
+
+    <hr style="margin: 22px 0; border: 0; border-top: 1px solid #e2e8f0;">
+    <h3>Aggiungi partecipante in gara</h3>
+    <div class="inline-row">
+      <input type="text" id="add-member-input" placeholder="username Olinfo o username=Nome">
+      <button onclick="addMemberInGame()" style="margin:0;">Aggiungi</button>
+    </div>
+    <div id="add-member-status" style="margin-top:8px; font-size:13px; color:#166534;"></div>
+  </div>
+
+  <audio id="audio-punto" src="punto.mp3" preload="auto"></audio>
+  <audio id="audio-fine" src="fine.mp3" preload="auto"></audio>
+
+<script>
+const DB_URL = "https://gare-olinfo-tuff-default-rtdb.europe-west1." + "firebasedatabase.app";
+const BASE_OLINFO = "https://training." + "olinfo.it";
+const TAG_SLUGS = {
+  "Ad hoc": "ad_hoc",
+  "Divide & Conquer": "divide_and_conquer",
+  "Geometria": "geometry",
+  "Grafi": "graphs",
+  "Greedy": "greedy",
+  "Implementazione": "implementation",
+  "Matematica": "math",
+  "Ottimizzazione": "optimization",
+  "Ottimizzazione estrema": "extreme_optimization",
+  "Programmazione dinamica": "dp",
+  "Ricerca binaria": "binary_search",
+  "Stringhe": "strings",
+  "Strutture dati": "data_structures"
+};
+
+const ALL_TOPICS = Object.keys(TAG_SLUGS);
+
+const AFFINITY_MAP = {
+  "Ad hoc": ["Implementazione", "Matematica", "Greedy"],
+  "Divide & Conquer": ["Ricerca binaria", "Programmazione dinamica", "Strutture dati"],
+  "Geometria": ["Matematica", "Implementazione", "Ricerca binaria"],
+  "Grafi": ["Programmazione dinamica", "Strutture dati", "Greedy"],
+  "Greedy": ["Implementazione", "Ricerca binaria", "Ad hoc"],
+  "Implementazione": ["Ad hoc", "Greedy", "Stringhe"],
+  "Matematica": ["Ad hoc", "Geometria", "Programmazione dinamica"],
+  "Ottimizzazione": ["Ottimizzazione estrema", "Programmazione dinamica", "Greedy"],
+  "Ottimizzazione estrema": ["Ottimizzazione", "Programmazione dinamica", "Strutture dati"],
+  "Programmazione dinamica": ["Grafi", "Divide & Conquer", "Strutture dati"],
+  "Ricerca binaria": ["Divide & Conquer", "Greedy", "Strutture dati"],
+  "Stringhe": ["Implementazione", "Strutture dati", "Programmazione dinamica"],
+  "Strutture dati": ["Programmazione dinamica", "Grafi", "Divide & Conquer"]
+};
+
+const DIFF_CURVES = {
+  easy: [1, 2, 3, 5],
+  medium: [3, 5, 7, 9],
+  hard: [5, 6, 9, 10]
+};
+
+let selectedTopics = new Set();
+let bannedTopics = new Set();
+let fullCatalog = [];
+let excludedProblems = new Set();
+let userCache = {};
+let checkTimer = null;
+let extReady = false;
+let audioUnlocked = false;
+let prevScores = null;
+let finePlayed = false;
+let currentRoomCode = null;
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function safeUserKey(user) {
+  return user.replace(/[.#$\[\]]/g, '_');
+}
+
+function parseMembers(raw) {
+  return raw.split(",").map(s => s.trim()).filter(Boolean).map(entry => {
+    const idx = entry.indexOf("=");
+    if (idx === -1) return { username: entry, display: entry };
+    return { username: entry.slice(0, idx).trim(), display: entry.slice(idx + 1).trim() || entry.slice(0, idx).trim() };
+  }).filter(m => m.username);
+}
+
+const tagsContainer = document.getElementById("tags-container");
+const bannedContainer = document.getElementById("banned-tags-container");
+ALL_TOPICS.forEach(t => {
+  const el = document.createElement("div");
+  el.className = "tag-chip";
+  el.textContent = t;
+  el.onclick = () => {
+    if (selectedTopics.has(t)) { selectedTopics.delete(t); el.classList.remove("active"); }
+    else { selectedTopics.add(t); el.classList.add("active"); }
+    updatePreview();
+  };
+  tagsContainer.appendChild(el);
+
+  const el2 = document.createElement("div");
+  el2.className = "tag-chip banned";
+  el2.textContent = t;
+  el2.onclick = () => {
+    if (bannedTopics.has(t)) { bannedTopics.delete(t); el2.classList.remove("active"); }
+    else { bannedTopics.add(t); el2.classList.add("active"); }
+    updatePreview();
+  };
+  bannedContainer.appendChild(el2);
+});
+
+function toggleCustomDifficulty() {
+  const isCustom = document.getElementById("difficulty").value === "custom";
+  document.getElementById("custom-difficulty-wrap").classList.toggle("hidden", !isCustom);
+}
+
+function toggleCustomDuration() {
+  const isCustom = document.getElementById("duration").value === "custom";
+  document.getElementById("custom-duration-wrap").classList.toggle("hidden", !isCustom);
+}
+
+function fetchViaExt(url) {
+  return new Promise((resolve, reject) => {
+    const reqId = Math.random().toString(36).slice(2);
+    const handler = (event) => {
+      if (event.data && event.data.source === "OLINFO_ARENA_EXT" && event.data.reqId === reqId) {
+        window.removeEventListener("message", handler);
+        if (event.data.response && event.data.response.ok) resolve(event.data.response.text);
+        else reject(new Error(event.data.response?.error || "Errore estensione"));
+      }
+    };
+    window.addEventListener("message", handler);
+    window.postMessage({ source: "OLINFO_ARENA_PAGE", reqId, url }, "*");
+    setTimeout(() => { window.removeEventListener("message", handler); reject(new Error("Timeout estensione")); }, 15000);
+  });
+}
+
+function extractLinksFromHtml(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const links = Array.from(doc.querySelectorAll('a[href^="/task/"]'));
+  const found = [];
+  links.forEach(a => {
+    const href = a.getAttribute("href");
+    const slug = href.replace("/task/", "").split("/")[0].trim();
+    const title = a.textContent.trim().split("\n")[0].trim();
+    if (slug && title) found.push({ slug, title });
+  });
+  return found;
+}
+
+async function loadCatalog() {
+  const banner = document.getElementById("ext-banner");
+  const box = document.getElementById("feasibility-box");
+
+  if (!extReady) return;
+
+  const cached = localStorage.getItem("olinfo_catalog_v3");
+  if (cached) {
+    fullCatalog = JSON.parse(cached);
+    banner.className = "status-bar status-ok";
+    banner.innerHTML = "✅ Catalogo pronto (" + fullCatalog.length + " problemi con tag). <a href='#' onclick=\"localStorage.removeItem('olinfo_catalog_v3'); location.reload(); return false;\">Aggiorna</a>";
+    updatePreview();
+    return;
+  }
+
+  try {
+    banner.textContent = "⏳ Scaricamento problemi e tag ufficiali da Olinfo...";
+    const map = new Map();
+
+    for (const topicName of ALL_TOPICS) {
+      const tagSlug = TAG_SLUGS[topicName];
+      box.textContent = "Indicizzazione argomento: " + topicName + " (" + map.size + " problemi trovati)...";
+      const topicTasks = [];
+
+      for (let p = 1; p <= 15; p++) {
+        try {
+          const html = await fetchViaExt(BASE_OLINFO + "/tasks/" + p + "?order=easiest&tag=" + tagSlug);
+          const list = extractLinksFromHtml(html);
+          if (list.length === 0) break;
+          topicTasks.push(...list);
+        } catch {
+          break;
+        }
+      }
+
+      topicTasks.forEach((item, idx) => {
+        const diff = Math.min(10, Math.max(1, Math.ceil(((idx + 1) / Math.max(1, topicTasks.length)) * 10)));
+        if (!map.has(item.slug)) {
+          map.set(item.slug, { slug: item.slug, title: item.title, diff, tags: [topicName] });
+        } else {
+          const existing = map.get(item.slug);
+          if (!existing.tags.includes(topicName)) existing.tags.push(topicName);
+        }
+      });
+    }
+
+    for (let p = 1; p <= 51; p++) {
+      try {
+        const html = await fetchViaExt(BASE_OLINFO + "/tasks/" + p + "?order=easiest");
+        const list = extractLinksFromHtml(html);
+        list.forEach(item => {
+          if (!map.has(item.slug)) {
+            const diff = Math.min(10, Math.max(1, Math.ceil((p / 51) * 10)));
+            map.set(item.slug, { slug: item.slug, title: item.title, diff, tags: [] });
+          }
+        });
+      } catch {}
+    }
+
+    fullCatalog = Array.from(map.values());
+    if (fullCatalog.length === 0) throw new Error("Nessun problema estratto");
+
+    localStorage.setItem("olinfo_catalog_v3", JSON.stringify(fullCatalog));
+    banner.className = "status-bar status-ok";
+    banner.textContent = "✅ Estensione collegata! Caricati " + fullCatalog.length + " problemi con tag ufficiali.";
+    updatePreview();
+  } catch (e) {
+    console.error(e);
+    box.className = "status-bar status-err";
+    box.textContent = "⚠️ Errore nel caricamento: " + e.message;
+  }
+}
+
+window.addEventListener("message", (e) => {
+  if (e.data && e.data.source === "OLINFO_ARENA_EXT_READY") {
+    extReady = true;
+    if (fullCatalog.length === 0) loadCatalog();
+  }
+});
+
+setTimeout(() => {
+  if (!extReady) {
+    const banner = document.getElementById("ext-banner");
+    banner.className = "status-bar status-err";
+    banner.innerHTML = "❌ Estensione Chrome non trovata. Chiedi i file dell'estensione a chi organizza la gara, installala e ricarica la pagina.";
+    document.getElementById("btn-create").disabled = true;
+  }
+}, 2000);
+
+function scheduleCheck() {
+  clearTimeout(checkTimer);
+  checkTimer = setTimeout(refreshUsersAndPreview, 700);
+}
+
+async function refreshUsersAndPreview() {
+  const members = parseMembers(document.getElementById("members").value);
+  excludedProblems = new Set();
+
+  for (const m of members) {
+    if (!userCache[m.username]) {
+      try {
+        const html = await fetchViaExt(BASE_OLINFO + "/user/" + encodeURIComponent(m.username));
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        const solved = Array.from(doc.querySelectorAll('a[href^="/task/"]'))
+          .map(a => a.getAttribute("href").replace("/task/", "").split("/")[0].trim())
+          .filter(Boolean);
+        userCache[m.username] = solved;
+      } catch (e) {
+        console.warn("Errore utente:", m.username, e);
+        userCache[m.username] = [];
+      }
+    }
+    userCache[m.username].forEach(slug => excludedProblems.add(slug));
+  }
+  updatePreview();
+}
+
+function getCustomDiffs() {
+  const raw = document.getElementById("custom-difficulty").value;
+  return raw.split(",").map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n) && n >= 1 && n <= 10);
+}
+
+function isBanned(p) {
+  if (bannedTopics.size === 0) return false;
+  return (p.tags || []).some(t => bannedTopics.has(t));
+}
+
+function pickProblems() {
+  const difficultySel = document.getElementById("difficulty").value;
+  const available = fullCatalog.filter(p => !excludedProblems.has(p.slug) && !isBanned(p));
+  const chosenTopics = Array.from(selectedTopics);
+
+  const affineTopics = new Set();
+  chosenTopics.forEach(t => (AFFINITY_MAP[t] || []).forEach(a => affineTopics.add(a)));
+
+  const exactTopicPool = chosenTopics.length === 0
+    ? available
+    : available.filter(p => p.tags.some(t => chosenTopics.includes(t)));
+
+  const extendedTopicPool = chosenTopics.length === 0
+    ? available
+    : available.filter(p => p.tags.some(t => chosenTopics.includes(t) || affineTopics.has(t)));
+
+  const poolToUse = exactTopicPool.length >= 4 ? exactTopicPool : (extendedTopicPool.length >= 4 ? extendedTopicPool : available);
+
+  if (difficultySel === "custom") {
+    const diffs = getCustomDiffs();
+    const picked = [];
+    const usedSlugs = new Set();
+    let usedFallback = false;
+
+    for (const targetDiff of diffs) {
+      const candidates = poolToUse
+        .filter(p => !usedSlugs.has(p.slug))
+        .map(p => {
+          const isExactTopic = chosenTopics.length === 0 || p.tags.some(t => chosenTopics.includes(t));
+          const diffDist = Math.abs(p.diff - targetDiff);
+          const score = diffDist * 2 + (isExactTopic ? 0 : 10) + Math.random();
+          return { p, score, isExactTopic, diffDist };
+        })
+        .sort((a, b) => a.score - b.score);
+
+      if (candidates.length > 0) {
+        const best = candidates[0];
+        if (best.diffDist > 0 || !best.isExactTopic) usedFallback = true;
+        picked.push(best.p);
+        usedSlugs.add(best.p.slug);
+      }
+    }
+
+    return { picked, exactCount: poolToUse.length, totalAvailable: available.length, usedFallback, custom: true, requestedCount: diffs.length };
+  }
+
+  const curve = DIFF_CURVES[difficultySel];
+  const picked = [];
+  const usedSlugs = new Set();
+  let usedFallback = false;
+
+  for (const baseDiff of curve) {
+    const jitter = Math.floor(Math.random() * 3) - 1;
+    const targetDiff = Math.min(10, Math.max(1, baseDiff + jitter));
+
+    const candidates = poolToUse
+      .filter(p => !usedSlugs.has(p.slug))
+      .map(p => {
+        const isExactTopic = chosenTopics.length === 0 || p.tags.some(t => chosenTopics.includes(t));
+        const diffDist = Math.abs(p.diff - targetDiff);
+        const score = (isExactTopic ? 0 : 10) + diffDist * 2 + Math.random();
+        return { p, score, isExactTopic, diffDist };
+      })
+      .sort((a, b) => a.score - b.score);
+
+    if (candidates.length > 0) {
+      const best = candidates[0];
+      if (!best.isExactTopic || best.diffDist > 1) usedFallback = true;
+      picked.push(best.p);
+      usedSlugs.add(best.p.slug);
+    }
+  }
+
+  picked.sort((a, b) => a.diff - b.diff);
+  return { picked, exactCount: exactTopicPool.length, totalAvailable: available.length, usedFallback, custom: false };
+}
+
+function updatePreview() {
+  if (fullCatalog.length === 0) return;
+  const box = document.getElementById("feasibility-box");
+  const btn = document.getElementById("btn-create");
+
+  if (document.getElementById("difficulty").value === "custom") {
+    const diffs = getCustomDiffs();
+    if (diffs.length === 0) {
+      box.className = "status-bar status-warn";
+      box.textContent = "⚠️ Inserisci almeno un numero di difficoltà (1-10) separato da virgola.";
+      btn.disabled = true;
+      return;
+    }
+    const { picked, totalAvailable, usedFallback, requestedCount } = pickProblems();
+    if (picked.length < requestedCount) {
+      box.className = "status-bar status-err";
+      box.textContent = `❌ Impossibile creare la gara: richiesti ${requestedCount} problemi, disponibili solo ${picked.length} (esclusi ${excludedProblems.size} già fatti e i bannati).`;
+      btn.disabled = true;
+    } else if (usedFallback) {
+      box.className = "status-bar status-warn";
+      box.textContent = `⚠️ Alcuni problemi non hanno difficoltà esatta: uso il più vicino. Verranno generati ${picked.length} problemi.`;
+      btn.disabled = false;
+    } else {
+      box.className = "status-bar status-ok";
+      box.textContent = `✅ Perfetto! Verranno generati ${picked.length} problemi con difficoltà esatte.`;
+      btn.disabled = false;
+    }
+    return;
+  }
+
+  const { picked, exactCount, totalAvailable, usedFallback } = pickProblems();
+
+  if (picked.length < 4) {
+    box.className = "status-bar status-err";
+    box.textContent = "❌ Impossibile creare la gara: restano solo " + totalAvailable + " problemi non risolti dai partecipanti.";
+    btn.disabled = true;
+  } else if (selectedTopics.size > 0 && exactCount < 4) {
+    box.className = "status-bar status-warn";
+    box.textContent = "⚠️ Trovati solo " + exactCount + " problemi esatti per gli argomenti scelti (esclusi " + excludedProblems.size + " già fatti). Verranno usati argomenti e difficoltà affini.";
+    btn.disabled = false;
+  } else if (usedFallback) {
+    box.className = "status-bar status-warn";
+    box.textContent = "⚠️ Trovati " + exactCount + " problemi compatibili (esclusi " + excludedProblems.size + " già fatti). Alcune difficoltà saranno adattate con problemi affini.";
+    btn.disabled = false;
+  } else {
+    box.className = "status-bar status-ok";
+    box.textContent = "✅ Perfetto! " + exactCount + " problemi compatibili trovati (esclusi " + excludedProblems.size + " già risolti dai membri).";
+    btn.disabled = false;
+  }
+}
+
+async function generateUniqueRoomCode() {
+  for (let i = 0; i < 10; i++) {
+    const code = "GARA-" + Math.floor(1000 + Math.random() * 9000);
+    const res = await fetch(DB_URL + "/rooms/" + code + ".json");
+    const data = await res.json();
+    if (!data) return code;
+  }
+  return "GARA-" + Math.floor(10000 + Math.random() * 90000);
+}
+
+async function createContest() {
+  const members = parseMembers(document.getElementById("members").value);
+  if (members.length === 0) return alert("Inserisci almeno un partecipante!");
+
+  const seen = new Set();
+  for (const m of members) {
+    const k = m.username.toLowerCase();
+    if (seen.has(k)) return alert("Partecipante duplicato: " + m.username);
+    seen.add(k);
+  }
+
+  await refreshUsersAndPreview();
+  const { picked, requestedCount } = pickProblems();
+  if (document.getElementById("difficulty").value === "custom") {
+    if (picked.length < requestedCount) return alert("Problemi insufficienti per la difficoltà personalizzata.");
+  } else if (picked.length < 4) {
+    return;
+  }
+
+  let durationMin;
+  const durSel = document.getElementById("duration").value;
+  if (durSel === "custom") {
+    durationMin = parseInt(document.getElementById("custom-duration").value, 10);
+    if (!durationMin || durationMin < 1) return alert("Inserisci una durata valida in minuti.");
+  } else {
+    durationMin = parseInt(durSel, 10);
+  }
+
+  const endTime = Date.now() + durationMin * 60 * 1000;
+  const roomCode = await generateUniqueRoomCode();
+
+  const membersPlain = members.map(m => m.username);
+  const displayNames = {};
+  members.forEach(m => { displayNames[safeUserKey(m.username)] = m.display; });
+
+  const roomObj = {
+    members: membersPlain,
+    displayNames,
+    problems: picked,
+    scores: {},
+    endTime
+  };
+
+  await fetch(DB_URL + "/rooms/" + roomCode + ".json", {
+    method: "PUT",
+    body: JSON.stringify(roomObj)
+  });
+
+  // Inizializza tutti gli slug a 0 per ogni membro
+  const initialScores = {};
+  members.forEach(m => {
+    const safe = safeUserKey(m.username);
+    initialScores[safe] = {};
+    picked.forEach(p => { initialScores[safe][p.slug] = 0; });
+  });
+  await fetch(DB_URL + "/rooms/" + roomCode + "/scores.json", {
+    method: "PUT",
+    body: JSON.stringify(initialScores)
+  });
+
+  openArena(roomCode);
+}
+
+function joinContest() {
+  const code = document.getElementById("join-code").value.trim().toUpperCase();
+  if (code) openArena(code);
+}
+
+function copyRoomLink() {
+  navigator.clipboard.writeText(window.location.href).then(() => {
+    alert("Link della gara copiato! Invialo ai partecipanti.");
+  });
+}
+
+async function addMemberInGame() {
+  const raw = document.getElementById("add-member-input").value.trim();
+  const status = document.getElementById("add-member-status");
+  if (!raw || !currentRoomCode) return;
+
+  const parsed = parseMembers(raw);
+  if (parsed.length === 0) return;
+  const newMember = parsed[0];
+
+  const res = await fetch(DB_URL + "/rooms/" + currentRoomCode + ".json");
+  const data = await res.json();
+  if (!data) return;
+
+  const exists = (data.members || []).some(m => m.toLowerCase() === newMember.username.toLowerCase());
+  if (exists) {
+    status.style.color = "#991b1b";
+    status.textContent = "⚠️ Partecipante già presente.";
+    return;
+  }
+
+  const newMembers = [...(data.members || []), newMember.username];
+  const newDisplay = { ...(data.displayNames || {}), [safeUserKey(newMember.username)]: newMember.display };
+
+  await fetch(DB_URL + "/rooms/" + currentRoomCode + ".json", {
+    method: "PATCH",
+    body: JSON.stringify({ members: newMembers, displayNames: newDisplay })
+  });
+
+  // Inizializza punteggi a 0 per i problemi della stanza
+  const init = {};
+  data.problems.forEach(p => { init[p.slug] = 0; });
+  await fetch(DB_URL + "/rooms/" + currentRoomCode + "/scores/" + safeUserKey(newMember.username) + ".json", {
+    method: "PUT",
+    body: JSON.stringify(init)
+  });
+
+  status.style.color = "#166534";
+  status.textContent = "✅ Aggiunto " + newMember.display;
+  document.getElementById("add-member-input").value = "";
+  updateTable();
+}
+
+function playSound(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  try {
+    el.currentTime = 0;
+    el.play().catch(() => {});
+  } catch {}
+}
+
+function unlockAudio() {
+  if (audioUnlocked) return;
+  audioUnlocked = true;
+  const a1 = document.getElementById("audio-punto");
+  const a2 = document.getElementById("audio-fine");
+  [a1, a2].forEach(a => {
+    if (!a) return;
+    a.muted = true;
+    a.play().then(() => { a.pause(); a.currentTime = 0; a.muted = false; }).catch(() => { a.muted = false; });
+  });
+  const sb = document.getElementById("soundbar");
+  if (sb) {
+    sb.className = "soundbar";
+    sb.textContent = "🔊 Suoni attivi";
+  }
+}
+
+document.addEventListener("click", unlockAudio, { once: true });
+
+function openArena(roomCode) {
+  currentRoomCode = roomCode;
+  prevScores = null;
+  finePlayed = false;
+
+  document.getElementById("setup-view").classList.add("hidden");
+  document.getElementById("arena-view").classList.remove("hidden");
+  document.getElementById("display-room").textContent = roomCode;
+  window.history.replaceState(null, "", "?room=" + roomCode);
+
+  let roomCache = null;
+
+  const checkRoomExists = async () => {
+    const res = await fetch(DB_URL + "/rooms/" + roomCode + ".json");
+    const data = await res.json();
+    if (!data) {
+      alert("Stanza non trovata: " + roomCode);
+      document.getElementById("arena-view").classList.add("hidden");
+      document.getElementById("setup-view").classList.remove("hidden");
+      return false;
+    }
+    return true;
+  };
+
+  const syncFromOlinfoProfiles = async () => {
+    if (!roomCache || !roomCache.members || !roomCache.problems) return;
+    if (roomCache.endTime && Date.now() > roomCache.endTime) return;
+
+    const newScores = JSON.parse(JSON.stringify(roomCache.scores || {}));
+    let changed = false;
+
+    for (const member of roomCache.members) {
+      try {
+        const html = await fetchViaExt(BASE_OLINFO + "/user/" + encodeURIComponent(member));
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        const safeUser = safeUserKey(member);
+        if (!newScores[safeUser]) newScores[safeUser] = {};
+
+        const links = Array.from(doc.querySelectorAll('a[href^="/task/"]'));
+        for (const a of links) {
+          const slug = a.getAttribute("href").replace("/task/", "").split("/")[0].trim();
+          if (!roomCache.problems.some(p => p.slug === slug)) continue;
+
+          const containerText = (a.parentElement ? a.parentElement.textContent : a.textContent) || "";
+          const match = containerText.match(/\((\d+(?:\.\d+)?)\)/);
+          if (match) {
+            const val = parseFloat(match[1]);
+            if (val > (newScores[safeUser][slug] ?? -1)) {
+              newScores[safeUser][slug] = val;
+              changed = true;
+            }
+          }
+        }
+      } catch (e) {}
+    }
+
+    if (changed) {
+      await fetch(DB_URL + "/rooms/" + roomCode + "/scores.json", {
+        method: "PUT",
+        body: JSON.stringify(newScores)
+      });
+    }
+  };
+
+  const updateTable = async () => {
+    const res = await fetch(DB_URL + "/rooms/" + roomCode + ".json");
+    const data = await res.json();
+    if (!data) return;
+    roomCache = data;
+
+    document.getElementById("problems-list").innerHTML = data.problems.map((p, idx) => `
+      <div class="prob-box">
+        <b>P${idx + 1}: ${esc(p.title)}</b><br>
+        <small>Difficoltà stimata: ${p.diff}/10</small><br>
+        <div>${(p.tags || []).map(t => `<span class="badge">${esc(t)}</span>`).join("")}</div><br>
+        <a href="${BASE_OLINFO}/task/${encodeURIComponent(p.slug)}" target="_blank">Apri su Olinfo ↗</a>
+      </div>
+    `).join("");
+
+    document.getElementById("table-head").innerHTML = `
+      <th>Partecipante</th>
+      ${data.problems.map((p, i) => `<th>P${i + 1}<br><small>${esc(p.slug)}</small></th>`).join("")}
+      <th>Totale</th>
+    `;
+
+    const scores = data.scores || {};
+    const displayNames = data.displayNames || {};
+
+    // Confronto per suono "punto"
+    let anyIncrease = false;
+    if (prevScores) {
+      for (const u of Object.keys(scores)) {
+        for (const s of Object.keys(scores[u] || {})) {
+          const oldV = prevScores[u]?.[s] ?? 0;
+          const newV = scores[u][s] ?? 0;
+          if (newV > oldV) { anyIncrease = true; break; }
+        }
+        if (anyIncrease) break;
+      }
+    }
+    if (anyIncrease) playSound("audio-punto");
+    prevScores = JSON.parse(JSON.stringify(scores));
+
+    const rows = data.members.map(member => {
+      const safeUser = safeUserKey(member);
+      const display = displayNames[safeUser] || member;
+      const userScores = scores[safeUser] || {};
+      let total = 0;
+      const cells = data.problems.map(p => {
+        const s = userScores[p.slug] ?? 0;
+        total += s;
+        const cls = s === 100 ? "score-100" : (s > 0 ? "score-part" : "");
+        return `<td class="${cls}">${s}</td>`;
+      }).join("");
+      return { member: display, cells, total };
+    }).sort((a, b) => b.total - a.total);
+
+    document.getElementById("table-body").innerHTML = rows.map(r => `
+      <tr>
+        <td><b>${esc(r.member)}</b></td>
+        ${r.cells}
+        <td><b>${r.total}</b></td>
+      </tr>
+    `).join("");
+  };
+
+  const timerLoop = () => {
+    if (!roomCache || !roomCache.endTime) return;
+    const diff = roomCache.endTime - Date.now();
+    const timerBox = document.getElementById("timer-box");
+
+    if (diff <= 0) {
+      timerBox.className = "status-bar status-err";
+      timerBox.textContent = "🛑 GARA TERMINATA! Classifica finale congelata.";
+      if (!finePlayed) {
+        finePlayed = true;
+        playSound("audio-fine");
+      }
+      return;
+    }
+
+    const h = Math.floor(diff / 3600000);
+    const m = Math.floor((diff % 3600000) / 60000);
+    const s = Math.floor((diff % 60000) / 1000);
+    const pad = n => String(n).padStart(2, "0");
+    timerBox.textContent = `⏱️ Tempo rimanente: ${pad(h)}:${pad(m)}:${pad(s)}`;
+  };
+
+  checkRoomExists().then(ok => {
+    if (!ok) return;
+    updateTable().then(syncFromOlinfoProfiles);
+    setInterval(updateTable, 2500);
+    setInterval(syncFromOlinfoProfiles, 5000);
+    setInterval(timerLoop, 1000);
+  });
+}
+
+const urlParams = new URLSearchParams(window.location.search);
+const autoRoom = urlParams.get("room");
+if (autoRoom) openArena(autoRoom.toUpperCase());
+</script>
+</body>
+</html>
