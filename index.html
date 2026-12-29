@@ -144,9 +144,12 @@
     <hr style="margin: 22px 0; border: 0; border-top: 1px solid #e2e8f0;">
     <h3>Aggiungi partecipante in gara</h3>
     <div class="inline-row">
-      <input type="text" id="add-member-input" placeholder="username Olinfo o username=Nome">
+      <input type="text" id="add-member-input" placeholder="username, username2=NomeSquadra; altro=NomeAltraSquadra">
       <button onclick="addMemberInGame()" style="margin:0;">Aggiungi</button>
     </div>
+    <small style="color:#64748b; display:block; margin-top:6px;">
+      In gara individuale: aggiunge singoli. In gara a squadre: <code>A, B=Nome</code> crea una squadra, <code>A</code> crea una squadra da 1, <code>A=NomeEsistente</code> aggiunge A a una squadra esistente (se il nome esiste già), altrimenti crea una nuova squadra con quel nome.
+    </small>
     <div id="add-member-status" style="margin-top:8px; font-size:13px; color:#166534;"></div>
   </div>
 
@@ -158,20 +161,13 @@
 // Tutti i percorsi sono relativi alla cartella di questo file HTML.
 // ============================================================================
 const MP3_CONFIG = {
-  // Suono predefinito quando qualcuno fa punto
   defaultPoint: "punto.mp3",
-
-  // Suono a fine gara
   endGame: "fine.mp3",
-
-  // Suoni dedicati per username Olinfo (scritti in minuscolo)
   byUser: {
     "panzer88": "panzer.mp3",
     "frasgj": "frasgj.mp3",
     "tommyskal": "tommyskal.mp3",
   },
-
-  // Catalogo rapido di altri file MP3 che hai nella cartella (facoltativo)
   extraFiles: [
     // "esultanza.mp3",
     // "fail.mp3",
@@ -706,38 +702,135 @@ async function addMemberInGame() {
   const status = document.getElementById("add-member-status");
   if (!raw || !currentRoomCode) return;
 
-  const parsed = parseMembers(raw);
-  if (parsed.members.length === 0) return;
-  const newMember = parsed.members[0];
-
   const res = await fetch(DB_URL + "/rooms/" + currentRoomCode + ".json");
   const data = await res.json();
   if (!data) return;
 
-  const exists = (data.members || []).some(m => lowerKey(m) === lowerKey(newMember.username));
-  if (exists) {
+  const isTeamMode = !!data.isTeamMode;
+  const now = Date.now();
+  if (data.endTime && now > data.endTime) {
     status.style.color = "#991b1b";
-    status.textContent = "⚠️ Partecipante già presente.";
+    status.textContent = "⚠️ La gara è già conclusa.";
     return;
   }
 
-  const newMembers = [...(data.members || []), newMember.username];
-  const newDisplay = { ...(data.displayNames || {}), [safeUserKey(newMember.username)]: newMember.display };
+  const parsed = parseMembers(raw);
+  if (parsed.members.length === 0) return;
+
+  const existingMembers = data.members || [];
+  const existingKeys = new Set(existingMembers.map(m => lowerKey(m)));
+
+  const newMembers = [...existingMembers];
+  const newDisplay = { ...(data.displayNames || {}) };
+  let teams = data.teams ? JSON.parse(JSON.stringify(data.teams)) : [];
+  let addedAnything = false;
+
+  const findTeamByName = (name) => teams.find(t => t.name.toLowerCase() === name.toLowerCase());
+
+  if (!isTeamMode) {
+    // Gara individuale: aggiunge i membri come singoli
+    for (const m of parsed.members) {
+      if (existingKeys.has(lowerKey(m.username))) continue;
+      newMembers.push(m.username);
+      newDisplay[safeUserKey(m.username)] = m.display;
+      existingKeys.add(lowerKey(m.username));
+      addedAnything = true;
+    }
+  } else {
+    // Gara a squadre
+    const groupsRaw = raw.includes(";") ? raw.split(";") : [raw];
+
+    for (const groupRaw of groupsRaw) {
+      const entries = groupRaw.split(",").map(s => s.trim()).filter(Boolean);
+      if (entries.length === 0) continue;
+
+      if (entries.length === 1) {
+        const entry = entries[0];
+        const eq = entry.indexOf("=");
+        let username, targetName;
+        if (eq === -1) {
+          username = entry.trim();
+          targetName = null;
+        } else {
+          username = entry.slice(0, eq).trim();
+          targetName = entry.slice(eq + 1).trim();
+        }
+        if (!username || existingKeys.has(lowerKey(username))) continue;
+
+        newMembers.push(username);
+        newDisplay[safeUserKey(username)] = username;
+        existingKeys.add(lowerKey(username));
+        addedAnything = true;
+
+        if (targetName) {
+          const existingTeam = findTeamByName(targetName);
+          if (existingTeam) {
+            existingTeam.members.push(username);
+          } else {
+            teams.push({ name: targetName, members: [username] });
+          }
+        } else {
+          teams.push({ name: username, members: [username] });
+        }
+      } else {
+        // Più membri: crea una nuova squadra
+        const parsedEntries = [];
+        let teamName = null;
+        for (const entry of entries) {
+          const eq = entry.indexOf("=");
+          if (eq === -1) {
+            parsedEntries.push({ username: entry.trim(), display: entry.trim() });
+          } else {
+            const u = entry.slice(0, eq).trim();
+            const d = entry.slice(eq + 1).trim();
+            parsedEntries.push({ username: u, display: d || u });
+            teamName = d;
+          }
+        }
+        const teamMembers = [];
+        for (const m of parsedEntries) {
+          if (existingKeys.has(lowerKey(m.username))) continue;
+          newMembers.push(m.username);
+          newDisplay[safeUserKey(m.username)] = m.display;
+          existingKeys.add(lowerKey(m.username));
+          teamMembers.push(m.username);
+          addedAnything = true;
+        }
+        if (teamMembers.length > 0) {
+          teams.push({ name: teamName || ("Squadra " + (teams.length + 1)), members: teamMembers });
+        }
+      }
+    }
+  }
+
+  if (!addedAnything) {
+    status.style.color = "#991b1b";
+    status.textContent = "⚠️ Nessun nuovo partecipante aggiunto (già presenti?).";
+    return;
+  }
+
+  const patch = { members: newMembers, displayNames: newDisplay };
+  if (isTeamMode) patch.teams = teams;
 
   await fetch(DB_URL + "/rooms/" + currentRoomCode + ".json", {
     method: "PATCH",
-    body: JSON.stringify({ members: newMembers, displayNames: newDisplay })
+    body: JSON.stringify(patch)
   });
 
-  const init = {};
-  data.problems.forEach(p => { init[p.slug] = 0; });
-  await fetch(DB_URL + "/rooms/" + currentRoomCode + "/scores/" + safeUserKey(newMember.username) + ".json", {
-    method: "PUT",
-    body: JSON.stringify(init)
-  });
+  // Inizializza punteggi a 0 per i nuovi membri
+  for (const m of parsed.members) {
+    if (!newMembers.some(x => lowerKey(x) === lowerKey(m.username))) continue;
+    const safe = safeUserKey(m.username);
+    const init = {};
+    (data.problems || []).forEach(p => { init[p.slug] = 0; });
+    await fetch(DB_URL + "/rooms/" + currentRoomCode + "/scores/" + safe + ".json", {
+      method: "PUT",
+      body: JSON.stringify(init)
+    });
+  }
 
   status.style.color = "#166534";
-  status.textContent = "✅ Aggiunto " + newMember.display;
+  status.textContent = "✅ Aggiunto: " + parsed.members.map(m => m.username).join(", ");
   document.getElementById("add-member-input").value = "";
   refreshArenaTable();
 }
