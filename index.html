@@ -166,9 +166,9 @@ const MP3_CONFIG = {
 
   // Suoni dedicati per username Olinfo (scritti in minuscolo)
   byUser: {
-"panzer88": "panzer.mp3",
-"frasgj": "frasgj.mp3",
-"tommyskal": "tommyskal.mp3",
+    "panzer88": "panzer.mp3",
+    "frasgj": "frasgj.mp3",
+    "tommyskal": "tommyskal.mp3",
   },
 
   // Catalogo rapido di altri file MP3 che hai nella cartella (facoltativo)
@@ -809,6 +809,16 @@ async function openArena(code) {
   prevScores = null;
   finePlayed = false;
 
+  const check = await fetch(DB_URL + "/rooms/" + code + ".json");
+  const checkData = await check.json();
+  if (!checkData) {
+    alert("Stanza non trovata: " + code);
+    document.getElementById("arena-view").classList.add("hidden");
+    document.getElementById("setup-view").classList.remove("hidden");
+    window.history.replaceState({}, "", location.pathname);
+    return;
+  }
+
   const updateArena = async () => {
     const res = await fetch(DB_URL + "/rooms/" + code + ".json");
     const data = await res.json();
@@ -819,17 +829,9 @@ async function openArena(code) {
     const timerBox = document.getElementById("timer-box");
     if (rem > 0) {
       timerBox.className = "status-bar status-ok";
-      timerBox.style.fontSize = "18px";
-      timerBox.style.fontWeight = "bold";
-      timerBox.style.textAlign = "center";
-      timerBox.style.margin = "14px 0";
       timerBox.textContent = "⏱️ Tempo rimanente: " + formatRemaining(rem);
     } else {
       timerBox.className = "status-bar status-warn";
-      timerBox.style.fontSize = "18px";
-      timerBox.style.fontWeight = "bold";
-      timerBox.style.textAlign = "center";
-      timerBox.style.margin = "14px 0";
       timerBox.textContent = "🏁 Gara conclusa!";
       if (!finePlayed) {
         finePlayed = true;
@@ -856,9 +858,7 @@ async function openArena(code) {
         const oldU = prevScores[safe] || {};
         const newU = scores[safe] || {};
         const increased = probs.some(p => (newU[p.slug] || 0) > (oldU[p.slug] || 0));
-        if (increased) {
-          playPointSound(user);
-        }
+        if (increased) playPointSound(user);
       }
     }
     prevScores = JSON.parse(JSON.stringify(scores));
@@ -867,23 +867,53 @@ async function openArena(code) {
     const body = document.getElementById("table-body");
     head.innerHTML = `<th>Pos</th><th>Partecipante</th>${probs.map((_, i) => `<th>P${i + 1}</th>`).join("")}<th>Totale</th>`;
 
-    const rows = (data.members || []).map(user => {
-      const safe = safeUserKey(user);
-      const uScores = scores[safe] || {};
-      const total = probs.reduce((acc, p) => acc + (uScores[p.slug] || 0), 0);
-      const label = displayNames[safe] || user;
-      return { user, label, uScores, total };
-    }).sort((a, b) => b.total - a.total);
+    const isTeamMode = !!data.isTeamMode && Array.isArray(data.teams) && data.teams.length > 0;
+
+    let rows = [];
+    if (isTeamMode) {
+      rows = data.teams.map(team => {
+        let total = 0;
+        const cells = probs.map(p => {
+          let sum = 0;
+          team.members.forEach(m => {
+            const safe = safeUserKey(m);
+            sum += scores[safe]?.[p.slug] ?? 0;
+          });
+          total += sum;
+          const cls = sum === 100 ? "score-100" : (sum > 0 ? "score-part" : "");
+          return `<td class="${cls}">${sum}</td>`;
+        }).join("");
+        const memberList = team.members.map(m => {
+          const safe = safeUserKey(m);
+          const d = displayNames[safe] || m;
+          return esc(d);
+        }).join(", ");
+        return { name: team.name, memberList, cells, total };
+      }).sort((a, b) => b.total - a.total);
+    } else {
+      rows = (data.members || []).map(user => {
+        const safe = safeUserKey(user);
+        const uScores = scores[safe] || {};
+        let total = 0;
+        const cells = probs.map(p => {
+          const val = uScores[p.slug] || 0;
+          total += val;
+          const cls = val === 100 ? "score-100" : (val > 0 ? "score-part" : "");
+          return `<td class="${cls}">${val}</td>`;
+        }).join("");
+        const label = displayNames[safe] || user;
+        return { name: label, memberList: null, user, cells, total };
+      }).sort((a, b) => b.total - a.total);
+    }
 
     body.innerHTML = rows.map((r, idx) => `
       <tr>
         <td>${idx + 1}</td>
-        <td class="team-cell">${esc(r.label)} <span class="team-members">(${esc(r.user)})</span></td>
-        ${probs.map(p => {
-          const val = r.uScores[p.slug] || 0;
-          const cls = val === 100 ? "score-100" : (val > 0 ? "score-part" : "");
-          return `<td class="${cls}">${val}</td>`;
-        }).join("")}
+        <td class="team-cell">
+          ${esc(r.name)}
+          ${r.memberList ? `<div class="team-members">${r.memberList}</div>` : (r.user ? `<span class="team-members">(${esc(r.user)})</span>` : "")}
+        </td>
+        ${r.cells}
         <td><strong>${r.total}</strong></td>
       </tr>
     `).join("");
@@ -893,6 +923,32 @@ async function openArena(code) {
   await updateArena();
   clearInterval(lobbyInterval);
   lobbyInterval = setInterval(updateArena, 5000);
+}
+
+function computeWinner(room) {
+  const scores = room.scores || {};
+  const probs = room.problems || [];
+  let bestName = null;
+  let bestTotal = -1;
+
+  if (room.isTeamMode && Array.isArray(room.teams) && room.teams.length > 0) {
+    room.teams.forEach(team => {
+      let total = 0;
+      team.members.forEach(m => {
+        const safe = safeUserKey(m);
+        probs.forEach(p => { total += scores[safe]?.[p.slug] ?? 0; });
+      });
+      if (total > bestTotal) { bestTotal = total; bestName = team.name; }
+    });
+  } else {
+    (room.members || []).forEach(m => {
+      const safe = safeUserKey(m);
+      let total = 0;
+      probs.forEach(p => { total += scores[safe]?.[p.slug] ?? 0; });
+      if (total > bestTotal) { bestTotal = total; bestName = m; }
+    });
+  }
+  return bestName ? { name: bestName, total: bestTotal } : null;
 }
 
 async function loadLobbies() {
@@ -920,26 +976,51 @@ async function loadLobbies() {
       else closed.push([code, data]);
     }
 
+    open.sort((a, b) => a[1].endTime - b[1].endTime);
+    closed.sort((a, b) => b[1].endTime - a[1].endTime);
+
     openEl.innerHTML = open.length ? open.map(([code, d]) => `
       <div class="lobby-item" onclick="openArena('${esc(code)}')">
         <div class="lobby-header">
           <span class="lobby-code">${esc(code)}</span>
-          <span class="lobby-time">⏳ ${formatRemaining((d.endTime || now) - now)}</span>
+          <span class="lobby-time" data-end="${d.endTime}">⏳ ${formatRemaining((d.endTime || now) - now)}</span>
         </div>
         <div class="lobby-members">Partecipanti: ${esc((d.members || []).join(", "))}</div>
       </div>
     `).join("") : "<small style='color:#64748b;'>Nessuna gara aperta al momento.</small>";
 
-    closedEl.innerHTML = closed.length ? closed.map(([code, d]) => `
-      <div class="lobby-item closed" onclick="openArena('${esc(code)}')">
-        <div class="lobby-header">
-          <span class="lobby-code">${esc(code)}</span>
-          <span class="lobby-time closed">Conclusa</span>
+    closedEl.innerHTML = closed.length ? closed.map(([code, d]) => {
+      const w = computeWinner(d);
+      const wText = w ? `🏆 ${esc(w.name)} (${w.total} pt)` : "🏆 Nessun vincitore";
+      const dt = new Date(d.endTime || 0);
+      const pad = n => String(n).padStart(2, "0");
+      const dateStr = `${pad(dt.getDate())}/${pad(dt.getMonth() + 1)}/${dt.getFullYear()} ${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+      return `
+        <div class="lobby-item closed" onclick="openArena('${esc(code)}')">
+          <div class="lobby-header">
+            <span class="lobby-code">${esc(code)}</span>
+            <span class="lobby-time closed">${dateStr}</span>
+          </div>
+          <div class="lobby-winner">${wText}</div>
+          <div class="lobby-members">Partecipanti: ${esc((d.members || []).join(", "))}</div>
         </div>
-        <div class="lobby-members">Partecipanti: ${esc((d.members || []).join(", "))}</div>
-      </div>
-    `).join("") : "<small style='color:#64748b;'>Nessuna gara conclusa.</small>";
+      `;
+    }).join("") : "<small style='color:#64748b;'>Nessuna gara conclusa.</small>";
   } catch {}
+}
+
+function tickLobbyTimers() {
+  const now = Date.now();
+  document.querySelectorAll(".lobby-time[data-end]").forEach(el => {
+    const end = parseInt(el.dataset.end, 10);
+    const diff = end - now;
+    if (diff <= 0) {
+      el.textContent = "⏳ Terminata";
+      el.classList.add("closed");
+    } else {
+      el.textContent = "⏳ " + formatRemaining(diff);
+    }
+  });
 }
 
 window.addEventListener("DOMContentLoaded", () => {
@@ -949,7 +1030,8 @@ window.addEventListener("DOMContentLoaded", () => {
     openArena(roomParam.trim().toUpperCase());
   } else {
     loadLobbies();
-    lobbyInterval = setInterval(loadLobbies, 8000);
+    setInterval(loadLobbies, 8000);
+    setInterval(tickLobbyTimers, 1000);
   }
 });
 </script>
