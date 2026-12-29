@@ -30,10 +30,23 @@
     .prob-box { border: 1px solid #cbd5e1; padding: 14px; border-radius: 8px; background: #f8fafc; }
     .badge { display: inline-block; font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #e2e8f0; margin: 2px 2px 0 0; }
     .hidden { display: none; }
-    .soundbar { display: flex; align-items: center; gap: 8px; margin: 12px 0; padding: 10px 14px; border-radius: 8px; background: #f1f5f9; border: 1px solid #cbd5e1; font-size: 14px; }
+    .soundbar { display: flex; align-items: center; gap: 8px; margin: 12px 0; padding: 10px 14px; border-radius: 8px; background: #f1f5f9; border: 1px solid #cbd5e1; font-size: 14px; cursor: pointer; }
     .soundbar.blocked { background: #fef9c3; border-color: #fde047; color: #854d0e; }
     .inline-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
     .inline-row > * { flex: 1; min-width: 140px; }
+    .lobby-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+    .lobby-item { border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px 14px; background: #f8fafc; cursor: pointer; transition: 0.15s; }
+    .lobby-item:hover { background: #e2e8f0; border-color: #94a3b8; }
+    .lobby-item.closed { cursor: pointer; opacity: 0.85; }
+    .lobby-item.closed:hover { background: #f8fafc; border-color: #cbd5e1; }
+    .lobby-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .lobby-code { font-weight: 700; color: #2563eb; }
+    .lobby-time { font-size: 13px; font-weight: 600; color: #166534; }
+    .lobby-time.closed { color: #64748b; }
+    .lobby-members { font-size: 13px; color: #475569; margin-top: 6px; }
+    .lobby-winner { font-size: 13px; color: #854d0e; margin-top: 4px; font-weight: 600; }
+    .team-cell { font-weight: 700; }
+    .team-members { font-size: 12px; color: #64748b; font-weight: 400; }
   </style>
 </head>
 <body>
@@ -46,8 +59,9 @@
   <div id="setup-view" class="card">
     <h2>Configura Nuova Gara</h2>
 
-    <label class="sec-title">1. Partecipanti (username Olinfo, separati da virgola; usa <code>username=Nome</code> per il nome visualizzato):</label>
-    <input type="text" id="members" placeholder="es. Marco_Gambaro=Marco, Panzer88=Panzer" oninput="scheduleCheck()">
+    <label class="sec-title">1. Partecipanti (singoli separati da virgola, squadre separate da <code>;</code>; usa <code>username=Nome</code> per il nome visualizzato):</label>
+    <input type="text" id="members" placeholder="es. Panzer88, Marco_Gambaro=Belli; Frasgj, Andrea_Owl=brutti" oninput="scheduleCheck()">
+    <small style="color:#64748b;">Senza <code>;</code> è una gara individuale. Con <code>;</code> ogni gruppo è una squadra.</small>
 
     <label class="sec-title">2. Difficoltà della Gara:</label>
     <select id="difficulty" onchange="toggleCustomDifficulty(); updatePreview();">
@@ -90,6 +104,14 @@
     <h3>Oppure entra in una gara già creata</h3>
     <input type="text" id="join-code" placeholder="Codice Gara (es. GARA-4821)">
     <button onclick="joinContest()" style="background:#0f172a;">Entra nella Stanza</button>
+
+    <hr style="margin: 26px 0; border: 0; border-top: 1px solid #e2e8f0;">
+    <h3>🟢 Gare Aperte</h3>
+    <div id="open-lobbies" class="lobby-list"></div>
+
+    <hr style="margin: 26px 0; border: 0; border-top: 1px solid #e2e8f0;">
+    <h3>🏁 Gare Concluse</h3>
+    <div id="closed-lobbies" class="lobby-list"></div>
   </div>
 
   <div id="arena-view" class="card hidden">
@@ -109,7 +131,7 @@
 
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
       <h3 style="margin:0;">Classifica in Tempo Reale</h3>
-      <div id="soundbar" class="soundbar blocked" style="margin:0;">
+      <div id="soundbar" class="soundbar blocked" style="margin:0;" onclick="unlockAudio()">
         🔊 Clicca per attivare i suoni
       </div>
     </div>
@@ -128,10 +150,35 @@
     <div id="add-member-status" style="margin-top:8px; font-size:13px; color:#166534;"></div>
   </div>
 
-  <audio id="audio-punto" src="punto.mp3" preload="auto"></audio>
-  <audio id="audio-fine" src="fine.mp3" preload="auto"></audio>
+  <div id="extra-audio-container" style="display:none;"></div>
 
 <script>
+// ============================================================================
+// 🎵 CONFIGURAZIONE FILE MP3 (MODIFICA QUI QUANDO AGGIUNGI NUOVI FILE)
+// Tutti i percorsi sono relativi alla cartella di questo file HTML.
+// ============================================================================
+const MP3_CONFIG = {
+  // Suono predefinito quando qualcuno fa punto
+  defaultPoint: "punto.mp3",
+
+  // Suono a fine gara
+  endGame: "fine.mp3",
+
+  // Suoni dedicati per username Olinfo (scritti in minuscolo)
+  byUser: {
+"panzer88": "panzer.mp3",
+"frasgj": "frasgj.mp3",
+"tommyskal": tommyskal.mp3,
+  },
+
+  // Catalogo rapido di altri file MP3 che hai nella cartella (facoltativo)
+  extraFiles: [
+    // "esultanza.mp3",
+    // "fail.mp3",
+  ]
+};
+// ============================================================================
+
 const DB_URL = "https://gare-olinfo-tuff-default-rtdb.europe-west1." + "firebasedatabase.app";
 const BASE_OLINFO = "https://training." + "olinfo.it";
 const TAG_SLUGS = {
@@ -185,6 +232,8 @@ let audioUnlocked = false;
 let prevScores = null;
 let finePlayed = false;
 let currentRoomCode = null;
+let lobbyInterval = null;
+let refreshArenaTable = () => {};
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -194,12 +243,52 @@ function safeUserKey(user) {
   return user.replace(/[.#$\[\]]/g, '_');
 }
 
+function lowerKey(user) {
+  return user.toLowerCase();
+}
+
 function parseMembers(raw) {
-  return raw.split(",").map(s => s.trim()).filter(Boolean).map(entry => {
-    const idx = entry.indexOf("=");
-    if (idx === -1) return { username: entry, display: entry };
-    return { username: entry.slice(0, idx).trim(), display: entry.slice(idx + 1).trim() || entry.slice(0, idx).trim() };
-  }).filter(m => m.username);
+  const trimmed = raw.trim();
+  if (!trimmed) return { members: [], teams: [] };
+
+  const hasTeams = trimmed.includes(";");
+  const groupsRaw = hasTeams ? trimmed.split(";") : [trimmed];
+
+  const teams = [];
+  const allMembers = [];
+
+  groupsRaw.forEach((groupRaw, gIdx) => {
+    const entries = groupRaw.split(",").map(s => s.trim()).filter(Boolean);
+    if (entries.length === 0) return;
+
+    const parsedEntries = entries.map(entry => {
+      const idx = entry.indexOf("=");
+      if (idx === -1) return { username: entry.trim(), display: entry.trim() };
+      const u = entry.slice(0, idx).trim();
+      const d = entry.slice(idx + 1).trim();
+      return { username: u, display: d || u };
+    }).filter(m => m.username);
+
+    if (parsedEntries.length === 0) return;
+
+    let teamName = null;
+    if (hasTeams) {
+      const withEquals = entries.filter(e => e.includes("="));
+      if (withEquals.length > 0) {
+        const last = withEquals[withEquals.length - 1];
+        teamName = last.slice(last.indexOf("=") + 1).trim();
+      }
+      if (!teamName) teamName = "Squadra " + (gIdx + 1);
+    }
+
+    teams.push({
+      name: teamName || parsedEntries[0].display,
+      members: parsedEntries
+    });
+    allMembers.push(...parsedEntries);
+  });
+
+  return { members: allMembers, teams };
 }
 
 const tagsContainer = document.getElementById("tags-container");
@@ -360,24 +449,25 @@ function scheduleCheck() {
 }
 
 async function refreshUsersAndPreview() {
-  const members = parseMembers(document.getElementById("members").value);
+  const { members } = parseMembers(document.getElementById("members").value);
   excludedProblems = new Set();
 
   for (const m of members) {
-    if (!userCache[m.username]) {
+    const key = lowerKey(m.username);
+    if (!userCache[key]) {
       try {
         const html = await fetchViaExt(BASE_OLINFO + "/user/" + encodeURIComponent(m.username));
         const doc = new DOMParser().parseFromString(html, "text/html");
         const solved = Array.from(doc.querySelectorAll('a[href^="/task/"]'))
           .map(a => a.getAttribute("href").replace("/task/", "").split("/")[0].trim())
           .filter(Boolean);
-        userCache[m.username] = solved;
+        userCache[key] = solved;
       } catch (e) {
         console.warn("Errore utente:", m.username, e);
-        userCache[m.username] = [];
+        userCache[key] = [];
       }
     }
-    userCache[m.username].forEach(slug => excludedProblems.add(slug));
+    userCache[key].forEach(slug => excludedProblems.add(slug));
   }
   updatePreview();
 }
@@ -531,12 +621,12 @@ async function generateUniqueRoomCode() {
 }
 
 async function createContest() {
-  const members = parseMembers(document.getElementById("members").value);
+  const { members, teams } = parseMembers(document.getElementById("members").value);
   if (members.length === 0) return alert("Inserisci almeno un partecipante!");
 
   const seen = new Set();
   for (const m of members) {
-    const k = m.username.toLowerCase();
+    const k = lowerKey(m.username);
     if (seen.has(k)) return alert("Partecipante duplicato: " + m.username);
     seen.add(k);
   }
@@ -565,12 +655,20 @@ async function createContest() {
   const displayNames = {};
   members.forEach(m => { displayNames[safeUserKey(m.username)] = m.display; });
 
+  const isTeamMode = teams.length > 1;
+  const teamsPlain = isTeamMode ? teams.map(t => ({
+    name: t.name,
+    members: t.members.map(m => m.username)
+  })) : null;
+
   const roomObj = {
     members: membersPlain,
     displayNames,
     problems: picked,
     scores: {},
-    endTime
+    endTime,
+    isTeamMode,
+    teams: teamsPlain
   };
 
   await fetch(DB_URL + "/rooms/" + roomCode + ".json", {
@@ -578,7 +676,6 @@ async function createContest() {
     body: JSON.stringify(roomObj)
   });
 
-  // Inizializza tutti gli slug a 0 per ogni membro
   const initialScores = {};
   members.forEach(m => {
     const safe = safeUserKey(m.username);
@@ -610,14 +707,14 @@ async function addMemberInGame() {
   if (!raw || !currentRoomCode) return;
 
   const parsed = parseMembers(raw);
-  if (parsed.length === 0) return;
-  const newMember = parsed[0];
+  if (parsed.members.length === 0) return;
+  const newMember = parsed.members[0];
 
   const res = await fetch(DB_URL + "/rooms/" + currentRoomCode + ".json");
   const data = await res.json();
   if (!data) return;
 
-  const exists = (data.members || []).some(m => m.toLowerCase() === newMember.username.toLowerCase());
+  const exists = (data.members || []).some(m => lowerKey(m) === lowerKey(newMember.username));
   if (exists) {
     status.style.color = "#991b1b";
     status.textContent = "⚠️ Partecipante già presente.";
@@ -632,7 +729,6 @@ async function addMemberInGame() {
     body: JSON.stringify({ members: newMembers, displayNames: newDisplay })
   });
 
-  // Inizializza punteggi a 0 per i problemi della stanza
   const init = {};
   data.problems.forEach(p => { init[p.slug] = 0; });
   await fetch(DB_URL + "/rooms/" + currentRoomCode + "/scores/" + safeUserKey(newMember.username) + ".json", {
@@ -643,11 +739,38 @@ async function addMemberInGame() {
   status.style.color = "#166534";
   status.textContent = "✅ Aggiunto " + newMember.display;
   document.getElementById("add-member-input").value = "";
-  updateTable();
+  refreshArenaTable();
 }
 
-function playSound(id) {
-  const el = document.getElementById(id);
+function getAudioElement(file) {
+  if (!file) return null;
+  const container = document.getElementById("extra-audio-container");
+  let el = container.querySelector(`audio[data-src="${CSS.escape(file)}"]`);
+  if (!el) {
+    el = document.createElement("audio");
+    el.src = file;
+    el.dataset.src = file;
+    el.preload = "auto";
+    container.appendChild(el);
+  }
+  return el;
+}
+
+function unlockAudio() {
+  audioUnlocked = true;
+  const bar = document.getElementById("soundbar");
+  if (bar) {
+    bar.classList.remove("blocked");
+    bar.textContent = "🔊 Suoni attivi";
+  }
+  [MP3_CONFIG.defaultPoint, MP3_CONFIG.endGame, ...MP3_CONFIG.extraFiles, ...Object.values(MP3_CONFIG.byUser)].forEach(f => {
+    const el = getAudioElement(f);
+    if (el) el.load();
+  });
+}
+
+function playSoundFile(file) {
+  const el = getAudioElement(file);
   if (!el) return;
   try {
     el.currentTime = 0;
@@ -655,185 +778,180 @@ function playSound(id) {
   } catch {}
 }
 
-function unlockAudio() {
-  if (audioUnlocked) return;
-  audioUnlocked = true;
-  const a1 = document.getElementById("audio-punto");
-  const a2 = document.getElementById("audio-fine");
-  [a1, a2].forEach(a => {
-    if (!a) return;
-    a.muted = true;
-    a.play().then(() => { a.pause(); a.currentTime = 0; a.muted = false; }).catch(() => { a.muted = false; });
-  });
-  const sb = document.getElementById("soundbar");
-  if (sb) {
-    sb.className = "soundbar";
-    sb.textContent = "🔊 Suoni attivi";
-  }
+function playPointSound(username) {
+  const uKey = lowerKey(username || "");
+  const file = MP3_CONFIG.byUser[uKey] || MP3_CONFIG.defaultPoint;
+  playSoundFile(file);
 }
 
-document.addEventListener("click", unlockAudio, { once: true });
+function playEndGameSound() {
+  playSoundFile(MP3_CONFIG.endGame);
+}
 
-function openArena(roomCode) {
-  currentRoomCode = roomCode;
-  prevScores = null;
-  finePlayed = false;
+function formatRemaining(ms) {
+  if (ms <= 0) return "00:00:00";
+  const totalSec = Math.floor(ms / 1000);
+  const h = String(Math.floor(totalSec / 3600)).padStart(2, "0");
+  const m = String(Math.floor((totalSec % 3600) / 60)).padStart(2, "0");
+  const s = String(totalSec % 60).padStart(2, "0");
+  return `${h}:${m}:${s}`;
+}
+
+async function openArena(code) {
+  currentRoomCode = code;
+  const url = new URL(window.location.href);
+  url.searchParams.set("room", code);
+  window.history.replaceState({}, "", url.toString());
 
   document.getElementById("setup-view").classList.add("hidden");
   document.getElementById("arena-view").classList.remove("hidden");
-  document.getElementById("display-room").textContent = roomCode;
-  window.history.replaceState(null, "", "?room=" + roomCode);
+  document.getElementById("display-room").textContent = code;
+  prevScores = null;
+  finePlayed = false;
 
-  let roomCache = null;
-
-  const checkRoomExists = async () => {
-    const res = await fetch(DB_URL + "/rooms/" + roomCode + ".json");
-    const data = await res.json();
-    if (!data) {
-      alert("Stanza non trovata: " + roomCode);
-      document.getElementById("arena-view").classList.add("hidden");
-      document.getElementById("setup-view").classList.remove("hidden");
-      return false;
-    }
-    return true;
-  };
-
-  const syncFromOlinfoProfiles = async () => {
-    if (!roomCache || !roomCache.members || !roomCache.problems) return;
-    if (roomCache.endTime && Date.now() > roomCache.endTime) return;
-
-    const newScores = JSON.parse(JSON.stringify(roomCache.scores || {}));
-    let changed = false;
-
-    for (const member of roomCache.members) {
-      try {
-        const html = await fetchViaExt(BASE_OLINFO + "/user/" + encodeURIComponent(member));
-        const doc = new DOMParser().parseFromString(html, "text/html");
-        const safeUser = safeUserKey(member);
-        if (!newScores[safeUser]) newScores[safeUser] = {};
-
-        const links = Array.from(doc.querySelectorAll('a[href^="/task/"]'));
-        for (const a of links) {
-          const slug = a.getAttribute("href").replace("/task/", "").split("/")[0].trim();
-          if (!roomCache.problems.some(p => p.slug === slug)) continue;
-
-          const containerText = (a.parentElement ? a.parentElement.textContent : a.textContent) || "";
-          const match = containerText.match(/\((\d+(?:\.\d+)?)\)/);
-          if (match) {
-            const val = parseFloat(match[1]);
-            if (val > (newScores[safeUser][slug] ?? -1)) {
-              newScores[safeUser][slug] = val;
-              changed = true;
-            }
-          }
-        }
-      } catch (e) {}
-    }
-
-    if (changed) {
-      await fetch(DB_URL + "/rooms/" + roomCode + "/scores.json", {
-        method: "PUT",
-        body: JSON.stringify(newScores)
-      });
-    }
-  };
-
-  const updateTable = async () => {
-    const res = await fetch(DB_URL + "/rooms/" + roomCode + ".json");
+  const updateArena = async () => {
+    const res = await fetch(DB_URL + "/rooms/" + code + ".json");
     const data = await res.json();
     if (!data) return;
-    roomCache = data;
 
-    document.getElementById("problems-list").innerHTML = data.problems.map((p, idx) => `
+    const now = Date.now();
+    const rem = (data.endTime || now) - now;
+    const timerBox = document.getElementById("timer-box");
+    if (rem > 0) {
+      timerBox.className = "status-bar status-ok";
+      timerBox.style.fontSize = "18px";
+      timerBox.style.fontWeight = "bold";
+      timerBox.style.textAlign = "center";
+      timerBox.style.margin = "14px 0";
+      timerBox.textContent = "⏱️ Tempo rimanente: " + formatRemaining(rem);
+    } else {
+      timerBox.className = "status-bar status-warn";
+      timerBox.style.fontSize = "18px";
+      timerBox.style.fontWeight = "bold";
+      timerBox.style.textAlign = "center";
+      timerBox.style.margin = "14px 0";
+      timerBox.textContent = "🏁 Gara conclusa!";
+      if (!finePlayed) {
+        finePlayed = true;
+        playEndGameSound();
+      }
+    }
+
+    const probs = data.problems || [];
+    const probGrid = document.getElementById("problems-list");
+    probGrid.innerHTML = probs.map((p, idx) => `
       <div class="prob-box">
-        <b>P${idx + 1}: ${esc(p.title)}</b><br>
-        <small>Difficoltà stimata: ${p.diff}/10</small><br>
-        <div>${(p.tags || []).map(t => `<span class="badge">${esc(t)}</span>`).join("")}</div><br>
-        <a href="${BASE_OLINFO}/task/${encodeURIComponent(p.slug)}" target="_blank">Apri su Olinfo ↗</a>
+        <div><strong>#${idx + 1}</strong> · Diff: <strong>${esc(p.diff)}/10</strong></div>
+        <div style="margin:6px 0;"><a href="${BASE_OLINFO}/task/${encodeURIComponent(p.slug)}" target="_blank" rel="noopener">${esc(p.title)}</a></div>
+        <div>${(p.tags || []).map(t => `<span class="badge">${esc(t)}</span>`).join("")}</div>
       </div>
     `).join("");
-
-    document.getElementById("table-head").innerHTML = `
-      <th>Partecipante</th>
-      ${data.problems.map((p, i) => `<th>P${i + 1}<br><small>${esc(p.slug)}</small></th>`).join("")}
-      <th>Totale</th>
-    `;
 
     const scores = data.scores || {};
     const displayNames = data.displayNames || {};
 
-    // Confronto per suono "punto"
-    let anyIncrease = false;
     if (prevScores) {
-      for (const u of Object.keys(scores)) {
-        for (const s of Object.keys(scores[u] || {})) {
-          const oldV = prevScores[u]?.[s] ?? 0;
-          const newV = scores[u][s] ?? 0;
-          if (newV > oldV) { anyIncrease = true; break; }
+      for (const user of (data.members || [])) {
+        const safe = safeUserKey(user);
+        const oldU = prevScores[safe] || {};
+        const newU = scores[safe] || {};
+        const increased = probs.some(p => (newU[p.slug] || 0) > (oldU[p.slug] || 0));
+        if (increased) {
+          playPointSound(user);
         }
-        if (anyIncrease) break;
       }
     }
-    if (anyIncrease) playSound("audio-punto");
     prevScores = JSON.parse(JSON.stringify(scores));
 
-    const rows = data.members.map(member => {
-      const safeUser = safeUserKey(member);
-      const display = displayNames[safeUser] || member;
-      const userScores = scores[safeUser] || {};
-      let total = 0;
-      const cells = data.problems.map(p => {
-        const s = userScores[p.slug] ?? 0;
-        total += s;
-        const cls = s === 100 ? "score-100" : (s > 0 ? "score-part" : "");
-        return `<td class="${cls}">${s}</td>`;
-      }).join("");
-      return { member: display, cells, total };
+    const head = document.getElementById("table-head");
+    const body = document.getElementById("table-body");
+    head.innerHTML = `<th>Pos</th><th>Partecipante</th>${probs.map((_, i) => `<th>P${i + 1}</th>`).join("")}<th>Totale</th>`;
+
+    const rows = (data.members || []).map(user => {
+      const safe = safeUserKey(user);
+      const uScores = scores[safe] || {};
+      const total = probs.reduce((acc, p) => acc + (uScores[p.slug] || 0), 0);
+      const label = displayNames[safe] || user;
+      return { user, label, uScores, total };
     }).sort((a, b) => b.total - a.total);
 
-    document.getElementById("table-body").innerHTML = rows.map(r => `
+    body.innerHTML = rows.map((r, idx) => `
       <tr>
-        <td><b>${esc(r.member)}</b></td>
-        ${r.cells}
-        <td><b>${r.total}</b></td>
+        <td>${idx + 1}</td>
+        <td class="team-cell">${esc(r.label)} <span class="team-members">(${esc(r.user)})</span></td>
+        ${probs.map(p => {
+          const val = r.uScores[p.slug] || 0;
+          const cls = val === 100 ? "score-100" : (val > 0 ? "score-part" : "");
+          return `<td class="${cls}">${val}</td>`;
+        }).join("")}
+        <td><strong>${r.total}</strong></td>
       </tr>
     `).join("");
   };
 
-  const timerLoop = () => {
-    if (!roomCache || !roomCache.endTime) return;
-    const diff = roomCache.endTime - Date.now();
-    const timerBox = document.getElementById("timer-box");
+  refreshArenaTable = updateArena;
+  await updateArena();
+  clearInterval(lobbyInterval);
+  lobbyInterval = setInterval(updateArena, 5000);
+}
 
-    if (diff <= 0) {
-      timerBox.className = "status-bar status-err";
-      timerBox.textContent = "🛑 GARA TERMINATA! Classifica finale congelata.";
-      if (!finePlayed) {
-        finePlayed = true;
-        playSound("audio-fine");
-      }
+async function loadLobbies() {
+  try {
+    const res = await fetch(DB_URL + "/rooms.json");
+    const rooms = await res.json();
+    const openEl = document.getElementById("open-lobbies");
+    const closedEl = document.getElementById("closed-lobbies");
+    if (!openEl || !closedEl) return;
+
+    if (!rooms) {
+      openEl.innerHTML = "<small style='color:#64748b;'>Nessuna gara aperta.</small>";
+      closedEl.innerHTML = "<small style='color:#64748b;'>Nessuna gara conclusa.</small>";
       return;
     }
 
-    const h = Math.floor(diff / 3600000);
-    const m = Math.floor((diff % 3600000) / 60000);
-    const s = Math.floor((diff % 60000) / 1000);
-    const pad = n => String(n).padStart(2, "0");
-    timerBox.textContent = `⏱️ Tempo rimanente: ${pad(h)}:${pad(m)}:${pad(s)}`;
-  };
+    const now = Date.now();
+    const entries = Object.entries(rooms);
+    const open = [];
+    const closed = [];
 
-  checkRoomExists().then(ok => {
-    if (!ok) return;
-    updateTable().then(syncFromOlinfoProfiles);
-    setInterval(updateTable, 2500);
-    setInterval(syncFromOlinfoProfiles, 5000);
-    setInterval(timerLoop, 1000);
-  });
+    for (const [code, data] of entries) {
+      if (!data) continue;
+      if ((data.endTime || 0) > now) open.push([code, data]);
+      else closed.push([code, data]);
+    }
+
+    openEl.innerHTML = open.length ? open.map(([code, d]) => `
+      <div class="lobby-item" onclick="openArena('${esc(code)}')">
+        <div class="lobby-header">
+          <span class="lobby-code">${esc(code)}</span>
+          <span class="lobby-time">⏳ ${formatRemaining((d.endTime || now) - now)}</span>
+        </div>
+        <div class="lobby-members">Partecipanti: ${esc((d.members || []).join(", "))}</div>
+      </div>
+    `).join("") : "<small style='color:#64748b;'>Nessuna gara aperta al momento.</small>";
+
+    closedEl.innerHTML = closed.length ? closed.map(([code, d]) => `
+      <div class="lobby-item closed" onclick="openArena('${esc(code)}')">
+        <div class="lobby-header">
+          <span class="lobby-code">${esc(code)}</span>
+          <span class="lobby-time closed">Conclusa</span>
+        </div>
+        <div class="lobby-members">Partecipanti: ${esc((d.members || []).join(", "))}</div>
+      </div>
+    `).join("") : "<small style='color:#64748b;'>Nessuna gara conclusa.</small>";
+  } catch {}
 }
 
-const urlParams = new URLSearchParams(window.location.search);
-const autoRoom = urlParams.get("room");
-if (autoRoom) openArena(autoRoom.toUpperCase());
+window.addEventListener("DOMContentLoaded", () => {
+  const params = new URLSearchParams(window.location.search);
+  const roomParam = params.get("room");
+  if (roomParam) {
+    openArena(roomParam.trim().toUpperCase());
+  } else {
+    loadLobbies();
+    lobbyInterval = setInterval(loadLobbies, 8000);
+  }
+});
 </script>
 </body>
 </html>
