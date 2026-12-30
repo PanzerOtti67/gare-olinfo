@@ -47,6 +47,17 @@
     .lobby-winner { font-size: 13px; color: #854d0e; margin-top: 4px; font-weight: 600; }
     .team-cell { font-weight: 700; }
     .team-members { font-size: 12px; color: #64748b; font-weight: 400; }
+    .mode-row { display: flex; gap: 10px; margin-bottom: 12px; }
+    .mode-btn { flex: 1; padding: 12px; border-radius: 8px; border: 2px solid #cbd5e1; background: #f1f5f9; color: #475569; font-weight: 700; cursor: pointer; font-size: 14px; margin-top: 0; }
+    .mode-btn.active { background: #2563eb; border-color: #2563eb; color: white; }
+    .participant-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+    .participant-row input { flex: 1; }
+    .participant-row button { margin: 0; padding: 8px 12px; background: #dc2626; flex: 0 0 auto; }
+    .team-block { border: 1px solid #cbd5e1; border-radius: 10px; padding: 14px; background: #f8fafc; margin-bottom: 12px; }
+    .team-block .team-name-row { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+    .team-block .team-name-row input { flex: 1; font-weight: 700; }
+    .team-block .team-name-row button { margin: 0; padding: 8px 12px; background: #dc2626; flex: 0 0 auto; }
+    .team-members-box { padding-left: 8px; border-left: 3px solid #cbd5e1; }
   </style>
 </head>
 <body>
@@ -59,9 +70,23 @@
   <div id="setup-view" class="card">
     <h2>Configura Nuova Gara</h2>
 
-    <label class="sec-title">1. Partecipanti (singoli separati da virgola, squadre separate da <code>;</code>; usa <code>username=Nome</code> per il nome visualizzato):</label>
-    <input type="text" id="members" placeholder="es. Panzer88, Marco_Gambaro=Belli; Frasgj, Andrea_Owl=brutti" oninput="scheduleCheck()">
-    <small style="color:#64748b;">Senza <code>;</code> è una gara individuale. Con <code>;</code> ogni gruppo è una squadra.</small>
+    <label class="sec-title">1. Modalità e partecipanti:</label>
+    <div class="mode-row">
+      <button type="button" id="mode-individual" class="mode-btn active" onclick="setMode('individual')">👤 Individuale</button>
+      <button type="button" id="mode-team" class="mode-btn" onclick="setMode('team')">👥 A squadre</button>
+    </div>
+
+    <div id="individual-box">
+      <div id="individual-list"></div>
+      <button type="button" onclick="addIndividualRow()" style="background:#0f172a; margin-top:6px;">+ Aggiungi partecipante</button>
+    </div>
+
+    <div id="team-box" class="hidden">
+      <div id="teams-list"></div>
+      <button type="button" onclick="addTeamBlock()" style="background:#0f172a; margin-top:6px;">+ Aggiungi squadra</button>
+    </div>
+
+    <datalist id="known-users"></datalist>
 
     <label class="sec-title">2. Difficoltà della Gara:</label>
     <select id="difficulty" onchange="toggleCustomDifficulty(); updatePreview();">
@@ -148,7 +173,7 @@
       <button onclick="addMemberInGame()" style="margin:0;">Aggiungi</button>
     </div>
     <small style="color:#64748b; display:block; margin-top:6px;">
-      In gara individuale: aggiunge singoli. In gara a squadre: <code>A, B=Nome</code> crea una squadra, <code>A</code> crea una squadra da 1, <code>A=NomeEsistente</code> aggiunge A a una squadra esistente (se il nome esiste già), altrimenti crea una nuova squadra con quel nome.
+      In gara individuale: aggiunge singoli. In gara a squadre: <code>A, B=Nome</code> crea una squadra, <code>A</code> crea una squadra da 1, <code>A=NomeEsistente</code> aggiunge A a una squadra esistente.
     </small>
     <div id="add-member-status" style="margin-top:8px; font-size:13px; color:#166534;"></div>
   </div>
@@ -157,21 +182,18 @@
 
 <script>
 // ============================================================================
-// 🎵 CONFIGURAZIONE FILE MP3 (MODIFICA QUI QUANDO AGGIUNGI NUOVI FILE)
-// Tutti i percorsi sono relativi alla cartella di questo file HTML.
+// 🎵 CONFIGURAZIONE FILE MP3
 // ============================================================================
 const MP3_CONFIG = {
   defaultPoint: "punto.mp3",
   endGame: "fine.mp3",
   byUser: {
-    "panzer88": "panzer.mp3",
-    "frasgj": "frasgj.mp3",
-    "tommyskal": "tommyskal.mp3",
+"panzer88": "panzer.mp3",
+"frasgj": "frasgj.mp3",
+"tommyskal": "tommyskal.mp3",
+"abba2012": "abba.mp3",	
   },
-  extraFiles: [
-    // "esultanza.mp3",
-    // "fail.mp3",
-  ]
+  extraFiles: []
 };
 // ============================================================================
 
@@ -230,6 +252,8 @@ let finePlayed = false;
 let currentRoomCode = null;
 let lobbyInterval = null;
 let refreshArenaTable = () => {};
+let currentMode = "individual";
+let knownUsers = [];
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -240,11 +264,51 @@ function safeUserKey(user) {
 }
 
 function lowerKey(user) {
-  return user.toLowerCase();
+  return String(user || "").toLowerCase();
+}
+
+function loadKnownUsers() {
+  try {
+    const raw = localStorage.getItem("olinfo_known_users");
+    knownUsers = raw ? JSON.parse(raw) : [];
+  } catch { knownUsers = []; }
+}
+
+function saveKnownUsers() {
+  try { localStorage.setItem("olinfo_known_users", JSON.stringify(knownUsers)); } catch {}
+}
+
+function rememberUser(username) {
+  if (!username) return;
+  const clean = username.trim();
+  if (!clean) return;
+  if (!knownUsers.some(u => lowerKey(u) === lowerKey(clean))) {
+    knownUsers.push(clean);
+    saveKnownUsers();
+    refreshKnownUsersDatalist();
+  }
+}
+
+function refreshKnownUsersDatalist() {
+  const dl = document.getElementById("known-users");
+  if (!dl) return;
+  dl.innerHTML = knownUsers.map(u => `<option value="${esc(u)}"></option>`).join("");
+}
+
+function autofixUsername(inputEl) {
+  if (!inputEl) return;
+  const val = inputEl.value.trim();
+  if (!val) return;
+  const exact = knownUsers.find(u => u === val);
+  if (exact) return;
+  const matches = knownUsers.filter(u => lowerKey(u) === lowerKey(val));
+  if (matches.length === 1) {
+    inputEl.value = matches[0];
+  }
 }
 
 function parseMembers(raw) {
-  const trimmed = raw.trim();
+  const trimmed = String(raw || "").trim();
   if (!trimmed) return { members: [], teams: [] };
 
   const hasTeams = trimmed.includes(";");
@@ -286,6 +350,134 @@ function parseMembers(raw) {
 
   return { members: allMembers, teams };
 }
+
+// ============================================================================
+// UI partecipanti (individuale / squadre)
+// ============================================================================
+
+function setMode(mode) {
+  currentMode = mode;
+  document.getElementById("mode-individual").classList.toggle("active", mode === "individual");
+  document.getElementById("mode-team").classList.toggle("active", mode === "team");
+  document.getElementById("individual-box").classList.toggle("hidden", mode !== "individual");
+  document.getElementById("team-box").classList.toggle("hidden", mode !== "team");
+  scheduleCheck();
+}
+
+function makeParticipantRow(container, placeholderUser = "username Olinfo", placeholderDisplay = "nome visualizzato (opzionale)") {
+  const row = document.createElement("div");
+  row.className = "participant-row";
+  row.innerHTML = `
+    <input type="text" class="p-username" list="known-users" placeholder="${esc(placeholderUser)}">
+    <input type="text" class="p-display" placeholder="${esc(placeholderDisplay)}">
+    <button type="button" onclick="this.parentElement.remove(); scheduleCheck();">✕</button>
+  `;
+  const userInput = row.querySelector(".p-username");
+  userInput.addEventListener("input", () => scheduleCheck());
+  userInput.addEventListener("blur", () => { autofixUsername(userInput); scheduleCheck(); });
+  const dispInput = row.querySelector(".p-display");
+  dispInput.addEventListener("input", () => scheduleCheck());
+  container.appendChild(row);
+  return row;
+}
+
+function addIndividualRow() {
+  makeParticipantRow(document.getElementById("individual-list"));
+}
+
+function addTeamBlock() {
+  const teamsList = document.getElementById("teams-list");
+  const block = document.createElement("div");
+  block.className = "team-block";
+  block.innerHTML = `
+    <div class="team-name-row">
+      <input type="text" class="team-name" placeholder="Nome squadra">
+      <button type="button" onclick="this.closest('.team-block').remove(); scheduleCheck();">✕</button>
+    </div>
+    <div class="team-members-box">
+      <div class="team-members-list"></div>
+      <button type="button" onclick="addTeamMemberRow(this)" style="background:#0f172a; margin-top:4px; padding:7px 12px;">+ Aggiungi membro</button>
+    </div>
+  `;
+  const nameInput = block.querySelector(".team-name");
+  nameInput.addEventListener("input", () => scheduleCheck());
+  teamsList.appendChild(block);
+  addTeamMemberRow(block.querySelector(".team-members-box button"));
+}
+
+function addTeamMemberRow(btn) {
+  const box = btn.closest(".team-members-box").querySelector(".team-members-list");
+  makeParticipantRow(box);
+}
+
+function collectParticipantsFromUI() {
+  if (currentMode === "individual") {
+    const rows = document.querySelectorAll("#individual-list .participant-row");
+    const members = [];
+    rows.forEach(r => {
+      const u = r.querySelector(".p-username").value.trim();
+      const d = r.querySelector(".p-display").value.trim();
+      if (u) members.push({ username: u, display: d || u });
+    });
+    return { members, teams: [] };
+  } else {
+    const blocks = document.querySelectorAll("#teams-list .team-block");
+    const teams = [];
+    const members = [];
+    blocks.forEach(b => {
+      const teamName = b.querySelector(".team-name").value.trim();
+      const rows = b.querySelectorAll(".team-members-list .participant-row");
+      const parsedEntries = [];
+      rows.forEach(r => {
+        const u = r.querySelector(".p-username").value.trim();
+        const d = r.querySelector(".p-display").value.trim();
+        if (u) parsedEntries.push({ username: u, display: d || u });
+      });
+      if (parsedEntries.length === 0) return;
+      teams.push({ name: teamName || parsedEntries[0].display, members: parsedEntries });
+      members.push(...parsedEntries);
+    });
+    return { members, teams };
+  }
+}
+
+function setParticipantsFromParsed(members, teams) {
+  // Pulisce le liste
+  document.getElementById("individual-list").innerHTML = "";
+  document.getElementById("teams-list").innerHTML = "";
+
+  if (teams && teams.length > 0) {
+    setMode("team");
+    teams.forEach(t => {
+      addTeamBlock();
+      const blocks = document.querySelectorAll("#teams-list .team-block");
+      const block = blocks[blocks.length - 1];
+      block.querySelector(".team-name").value = t.name;
+      const memberBox = block.querySelector(".team-members-list");
+      memberBox.innerHTML = "";
+      t.members.forEach(m => {
+        const row = makeParticipantRow(memberBox);
+        row.querySelector(".p-username").value = m.username;
+        row.querySelector(".p-display").value = m.display !== m.username ? m.display : "";
+      });
+    });
+  } else if (members && members.length > 0) {
+    setMode("individual");
+    members.forEach(m => {
+      addIndividualRow();
+      const rows = document.querySelectorAll("#individual-list .participant-row");
+      const row = rows[rows.length - 1];
+      row.querySelector(".p-username").value = m.username;
+      row.querySelector(".p-display").value = m.display !== m.username ? m.display : "";
+    });
+  } else {
+    addIndividualRow();
+  }
+}
+
+// ============================================================================
+// Tag, catalogo, estensione
+// ============================================================================
 
 const tagsContainer = document.getElementById("tags-container");
 const bannedContainer = document.getElementById("banned-tags-container");
@@ -444,8 +636,31 @@ function scheduleCheck() {
   checkTimer = setTimeout(refreshUsersAndPreview, 700);
 }
 
+function lookupScore(scores, username, slug) {
+  const safe = safeUserKey(username);
+  if (scores[safe] && scores[safe][slug] !== undefined) return scores[safe][slug];
+  const low = lowerKey(safe);
+  for (const k of Object.keys(scores)) {
+    if (lowerKey(k) === low) {
+      const v = scores[k]?.[slug];
+      if (v !== undefined) return v;
+    }
+  }
+  return 0;
+}
+
+function lookupDisplay(displayNames, username) {
+  const safe = safeUserKey(username);
+  if (displayNames[safe]) return displayNames[safe];
+  const low = lowerKey(safe);
+  for (const k of Object.keys(displayNames)) {
+    if (lowerKey(k) === low) return displayNames[k];
+  }
+  return username;
+}
+
 async function refreshUsersAndPreview() {
-  const { members } = parseMembers(document.getElementById("members").value);
+  const { members } = collectParticipantsFromUI();
   excludedProblems = new Set();
 
   for (const m of members) {
@@ -617,7 +832,7 @@ async function generateUniqueRoomCode() {
 }
 
 async function createContest() {
-  const { members, teams } = parseMembers(document.getElementById("members").value);
+  const { members, teams } = collectParticipantsFromUI();
   if (members.length === 0) return alert("Inserisci almeno un partecipante!");
 
   const seen = new Set();
@@ -651,7 +866,7 @@ async function createContest() {
   const displayNames = {};
   members.forEach(m => { displayNames[safeUserKey(m.username)] = m.display; });
 
-  const isTeamMode = teams.length > 1;
+  const isTeamMode = currentMode === "team" && teams.length > 0;
   const teamsPlain = isTeamMode ? teams.map(t => ({
     name: t.name,
     members: t.members.map(m => m.username)
@@ -682,7 +897,7 @@ async function createContest() {
     method: "PUT",
     body: JSON.stringify(initialScores)
   });
-
+members.forEach(m => rememberUser(m.username));
   openArena(roomCode);
 }
 
@@ -728,8 +943,8 @@ async function addMemberInGame() {
   const findTeamByName = (name) => teams.find(t => t.name.toLowerCase() === name.toLowerCase());
 
   if (!isTeamMode) {
-    // Gara individuale: aggiunge i membri come singoli
     for (const m of parsed.members) {
+      rememberUser(m.username);
       if (existingKeys.has(lowerKey(m.username))) continue;
       newMembers.push(m.username);
       newDisplay[safeUserKey(m.username)] = m.display;
@@ -737,7 +952,6 @@ async function addMemberInGame() {
       addedAnything = true;
     }
   } else {
-    // Gara a squadre
     const groupsRaw = raw.includes(";") ? raw.split(";") : [raw];
 
     for (const groupRaw of groupsRaw) {
@@ -757,6 +971,7 @@ async function addMemberInGame() {
         }
         if (!username || existingKeys.has(lowerKey(username))) continue;
 
+        rememberUser(username);
         newMembers.push(username);
         newDisplay[safeUserKey(username)] = username;
         existingKeys.add(lowerKey(username));
@@ -764,16 +979,12 @@ async function addMemberInGame() {
 
         if (targetName) {
           const existingTeam = findTeamByName(targetName);
-          if (existingTeam) {
-            existingTeam.members.push(username);
-          } else {
-            teams.push({ name: targetName, members: [username] });
-          }
+          if (existingTeam) existingTeam.members.push(username);
+          else teams.push({ name: targetName, members: [username] });
         } else {
           teams.push({ name: username, members: [username] });
         }
       } else {
-        // Più membri: crea una nuova squadra
         const parsedEntries = [];
         let teamName = null;
         for (const entry of entries) {
@@ -790,6 +1001,7 @@ async function addMemberInGame() {
         const teamMembers = [];
         for (const m of parsedEntries) {
           if (existingKeys.has(lowerKey(m.username))) continue;
+          rememberUser(m.username);
           newMembers.push(m.username);
           newDisplay[safeUserKey(m.username)] = m.display;
           existingKeys.add(lowerKey(m.username));
@@ -817,7 +1029,6 @@ async function addMemberInGame() {
     body: JSON.stringify(patch)
   });
 
-  // Inizializza punteggi a 0 per i nuovi membri
   for (const m of parsed.members) {
     if (!newMembers.some(x => lowerKey(x) === lowerKey(m.username))) continue;
     const safe = safeUserKey(m.username);
@@ -828,6 +1039,8 @@ async function addMemberInGame() {
       body: JSON.stringify(init)
     });
   }
+
+ newMembers.forEach(u => rememberUser(u));
 
   status.style.color = "#166534";
   status.textContent = "✅ Aggiunto: " + parsed.members.map(m => m.username).join(", ");
@@ -912,10 +1125,55 @@ async function openArena(code) {
     return;
   }
 
+  let roomCache = null;
+
+  const syncFromOlinfoProfiles = async () => {
+    if (!roomCache || !roomCache.members || !roomCache.problems) return;
+    if (roomCache.endTime && Date.now() > roomCache.endTime) return;
+    if (!extReady) return;
+
+    const newScores = JSON.parse(JSON.stringify(roomCache.scores || {}));
+    let changed = false;
+
+    for (const member of roomCache.members) {
+      try {
+        const html = await fetchViaExt(BASE_OLINFO + "/user/" + encodeURIComponent(member));
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        const safeUser = safeUserKey(member);
+        if (!newScores[safeUser]) newScores[safeUser] = {};
+
+        const links = Array.from(doc.querySelectorAll('a[href^="/task/"]'));
+        for (const a of links) {
+          const slug = a.getAttribute("href").replace("/task/", "").split("/")[0].trim();
+          if (!roomCache.problems.some(p => p.slug === slug)) continue;
+
+          const containerText = (a.parentElement ? a.parentElement.textContent : a.textContent) || "";
+          const match = containerText.match(/\((\d+(?:\.\d+)?)\)/);
+          if (match) {
+            const val = parseFloat(match[1]);
+            const current = lookupScore(newScores, member, slug);
+            if (val > current) {
+              newScores[safeUser][slug] = val;
+              changed = true;
+            }
+          }
+        }
+      } catch (e) {}
+    }
+
+    if (changed) {
+      await fetch(DB_URL + "/rooms/" + code + "/scores.json", {
+        method: "PUT",
+        body: JSON.stringify(newScores)
+      });
+    }
+  };
+
   const updateArena = async () => {
     const res = await fetch(DB_URL + "/rooms/" + code + ".json");
     const data = await res.json();
     if (!data) return;
+    roomCache = data;
 
     const now = Date.now();
     const rem = (data.endTime || now) - now;
@@ -947,11 +1205,9 @@ async function openArena(code) {
 
     if (prevScores) {
       for (const user of (data.members || [])) {
-        const safe = safeUserKey(user);
-        const oldU = prevScores[safe] || {};
-        const newU = scores[safe] || {};
-        const increased = probs.some(p => (newU[p.slug] || 0) > (oldU[p.slug] || 0));
-        if (increased) playPointSound(user);
+        const oldVal = probs.reduce((acc, p) => acc + lookupScore(prevScores, user, p.slug), 0);
+        const newVal = probs.reduce((acc, p) => acc + lookupScore(scores, user, p.slug), 0);
+        if (newVal > oldVal) playPointSound(user);
       }
     }
     prevScores = JSON.parse(JSON.stringify(scores));
@@ -967,34 +1223,27 @@ async function openArena(code) {
       rows = data.teams.map(team => {
         let total = 0;
         const cells = probs.map(p => {
-          let sum = 0;
+          let best = 0;
           team.members.forEach(m => {
-            const safe = safeUserKey(m);
-            sum += scores[safe]?.[p.slug] ?? 0;
+            best = Math.max(best, lookupScore(scores, m, p.slug));
           });
-          total += sum;
-          const cls = sum === 100 ? "score-100" : (sum > 0 ? "score-part" : "");
-          return `<td class="${cls}">${sum}</td>`;
+          total += best;
+          const cls = best === 100 ? "score-100" : (best > 0 ? "score-part" : "");
+          return `<td class="${cls}">${best}</td>`;
         }).join("");
-        const memberList = team.members.map(m => {
-          const safe = safeUserKey(m);
-          const d = displayNames[safe] || m;
-          return esc(d);
-        }).join(", ");
+        const memberList = team.members.map(m => esc(lookupDisplay(displayNames, m))).join(", ");
         return { name: team.name, memberList, cells, total };
       }).sort((a, b) => b.total - a.total);
     } else {
       rows = (data.members || []).map(user => {
-        const safe = safeUserKey(user);
-        const uScores = scores[safe] || {};
         let total = 0;
         const cells = probs.map(p => {
-          const val = uScores[p.slug] || 0;
+          const val = lookupScore(scores, user, p.slug);
           total += val;
           const cls = val === 100 ? "score-100" : (val > 0 ? "score-part" : "");
           return `<td class="${cls}">${val}</td>`;
         }).join("");
-        const label = displayNames[safe] || user;
+        const label = lookupDisplay(displayNames, user);
         return { name: label, memberList: null, user, cells, total };
       }).sort((a, b) => b.total - a.total);
     }
@@ -1014,8 +1263,11 @@ async function openArena(code) {
 
   refreshArenaTable = updateArena;
   await updateArena();
+  syncFromOlinfoProfiles();
   clearInterval(lobbyInterval);
-  lobbyInterval = setInterval(updateArena, 5000);
+  lobbyInterval = setInterval(() => {
+    updateArena().then(syncFromOlinfoProfiles);
+  }, 5000);
 }
 
 function computeWinner(room) {
@@ -1027,17 +1279,19 @@ function computeWinner(room) {
   if (room.isTeamMode && Array.isArray(room.teams) && room.teams.length > 0) {
     room.teams.forEach(team => {
       let total = 0;
-      team.members.forEach(m => {
-        const safe = safeUserKey(m);
-        probs.forEach(p => { total += scores[safe]?.[p.slug] ?? 0; });
+      probs.forEach(p => {
+        let best = 0;
+        team.members.forEach(m => {
+          best = Math.max(best, lookupScore(scores, m, p.slug));
+        });
+        total += best;
       });
       if (total > bestTotal) { bestTotal = total; bestName = team.name; }
     });
   } else {
     (room.members || []).forEach(m => {
-      const safe = safeUserKey(m);
       let total = 0;
-      probs.forEach(p => { total += scores[safe]?.[p.slug] ?? 0; });
+      probs.forEach(p => { total += lookupScore(scores, m, p.slug); });
       if (total > bestTotal) { bestTotal = total; bestName = m; }
     });
   }
@@ -1117,6 +1371,10 @@ function tickLobbyTimers() {
 }
 
 window.addEventListener("DOMContentLoaded", () => {
+  loadKnownUsers();
+  refreshKnownUsersDatalist();
+  addIndividualRow();
+
   const params = new URLSearchParams(window.location.search);
   const roomParam = params.get("room");
   if (roomParam) {
